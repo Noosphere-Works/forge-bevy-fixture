@@ -1,0 +1,42 @@
+[package]
+name = 'game'
+version = '0.1.0'
+edition.workspace = true
+license.workspace = true
+description = 'A small Bevy app: a window showing one image and playing one sound'
+# `cargo run` runs the window; the headless server is `--bin game_server`.
+default-run = 'game'
+
+# A desktop app whose engine is Bevy, which forge's `rust.bevy` builds and
+# releases.
+[package.metadata.np.desktop]
+engine = 'bevy'
+title = 'Fixture Game'
+identifier = 'dev.noosphere.fixture-game'
+
+[dependencies]
+bevy = { version = '0.20.1', default-features = false, features = [
+    '2d',
+    'audio',
+] }
+
+[features]
+default = ['dev', 'remote']
+# Bevy's dev tools. A build without it is a release: on Windows it has no
+# console.
+dev = ['bevy/bevy_dev_tools']
+# Bevy linked dynamically, for fast rebuilds of the window and the server.
+dynamic_linking = ['bevy/dynamic_linking']
+# The Bevy Remote Protocol over HTTP on localhost, which the server serves.
+remote = ['bevy/bevy_remote']
+
+# The game without a window, serving the Bevy Remote Protocol.
+[[bin]]
+name = 'game_server'
+path = 'src/bin/server.rs'
+required-features = ['remote']
+
+# The browser's random source, for both getrandom majors in Bevy's graph.
+[target.wasm32-unknown-unknown.dependencies]
+getrandom_03 = { package = 'getrandom', version = '0.3', features = ['wasm_js'] }
+getrandom_04 = { package = 'getrandom', version = '0.4', features = ['wasm_js'] }

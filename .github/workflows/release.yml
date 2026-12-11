@@ -1,0 +1,29 @@
+# The release workflow: it calls forge's release jobs at the branch this
+# repository proves. A release is dispatched with the commit and the pending
+# releases at it, as JSON.
+name: Release
+
+on:
+    workflow_dispatch:
+        inputs:
+            target_sha:
+                description: The commit to release
+                required: true
+            releases:
+                description: The pending releases at the commit, as JSON
+                required: true
+            title:
+                description: The run's title, each piece and version and the short commit
+                required: true
+
+run-name: release ${{ inputs.title }}
+
+jobs:
+    release:
+        uses: noosphere-works/forge/.github/workflows/release.yml@main
+        with:
+            target_sha: ${{ inputs.target_sha }}
+            releases: ${{ inputs.releases }}
+        permissions:
+            contents: write
+        secrets: inherit

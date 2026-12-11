@@ -1,0 +1,144 @@
+# The Bevy app's development path on Linux, in the flake's dev shell: the
+# window builds against the shell's libraries; the web and release
+# configurations pass clippy; the tests pass, the drawing test on Mesa's
+# lavapipe; the headless server answers the Bevy Remote Protocol; the window
+# opens under Xvfb; and the web build is bound and served. Each step's time
+# is the run's record of how long that part takes.
+name: Linux dev
+
+on:
+    push:
+
+permissions:
+    contents: read
+
+jobs:
+    linux-dev:
+        runs-on: ubuntu-24.04
+        timeout-minutes: 120
+        defaults:
+            run:
+                # Every step runs in the dev shell unless it says otherwise.
+                shell: nix develop --command bash -euo pipefail {0}
+        steps:
+            - uses: actions/checkout@v4
+
+            - name: Free disk
+              shell: bash
+              run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+
+            # nix-community.cachix.org serves fenix's prebuilt toolchains.
+            - uses: cachix/install-nix-action@v31
+              with:
+                  extra_nix_config: |
+                      extra-substituters = https://nix-community.cachix.org
+                      extra-trusted-public-keys = nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs=
+
+            - name: Xvfb and xdotool
+              shell: bash
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y --no-install-recommends xvfb xauth xdotool
+
+            - name: Dev shell
+              run: |
+                  cargo --version
+                  wasm-bindgen --version
+                  static-web-server --version
+                  echo "NP_WINDOW_RUN_ENV=$NP_WINDOW_RUN_ENV"
+
+            - name: Window build
+              run: cargo build --package game --bin game --profile bevy-dev --features dynamic_linking
+
+            - name: Clippy, web dev
+              run: cargo clippy --package game --bin game --target wasm32-unknown-unknown --profile bevy-web-dev --no-default-features --features dev -- -D warnings
+
+            - name: Clippy, web release
+              run: cargo clippy --package game --bin game --target wasm32-unknown-unknown --profile bevy-web-release --no-default-features -- -D warnings
+
+            - name: Clippy, native release
+              run: cargo clippy --package game --bin game --profile bevy-release --no-default-features -- -D warnings
+
+            - name: Tests
+              run: |
+                  # The window run environment: Mesa's lavapipe and the
+                  # libraries a window opens by name.
+                  eval "$(jq -r 'to_entries[] | "export \(.key)=\(.value | @sh)"' <<< "$NP_WINDOW_RUN_ENV")"
+                  cargo test --workspace --all-features --no-fail-fast
+
+            - name: Server answers rpc.discover
+              run: |
+                  eval "$(jq -r 'to_entries[] | "export \(.key)=\(.value | @sh)"' <<< "$NP_WINDOW_RUN_ENV")"
+                  features=dynamic_linking,remote
+                  cargo build --package game --bin game_server --profile bevy-dev --features "$features"
+                  cargo run --package game --bin game_server --profile bevy-dev --features "$features" > server.log 2>&1 &
+                  reply=
+                  for _ in $(seq 60); do
+                      if reply=$(curl -sf -X POST -H 'content-type: application/json' \
+                          -d '{"jsonrpc":"2.0","id":1,"method":"rpc.discover"}' http://127.0.0.1:15702); then
+                          break
+                      fi
+                      sleep 1
+                  done
+                  pkill -f target/bevy-dev/game_server || true
+                  cat server.log
+                  jq -e '.result.methods | length > 0' <<< "$reply"
+
+            - name: Window opens under Xvfb
+              run: |
+                  eval "$(jq -r 'to_entries[] | "export \(.key)=\(.value | @sh)"' <<< "$NP_WINDOW_RUN_ENV")"
+                  xvfb-run -a -s '-screen 0 1280x720x24' bash -euo pipefail -c '
+                      cargo run --package game --bin game --profile bevy-dev --features dynamic_linking > window.log 2>&1 &
+                      found=
+                      for second in $(seq 20); do
+                          if xdotool search --class "^game$" > /dev/null; then
+                              found=$second
+                              break
+                          fi
+                          sleep 1
+                      done
+                      sleep 5
+                      alive=
+                      if pgrep -f target/bevy-dev/game > /dev/null; then alive=yes; fi
+                      pkill -f target/bevy-dev/game || true
+                      cat window.log
+                      if [ -z "$found" ]; then echo "no window of class game within 20 s"; exit 1; fi
+                      echo "window of class game found after ${found} s"
+                      if [ -z "$alive" ]; then echo "the game had exited"; exit 1; fi
+                      if grep -F "panicked at" window.log; then exit 1; fi
+                  '
+
+            - name: Web build, bound and served
+              run: |
+                  out=target/web-dev/game
+                  cargo build --package game --bin game --target wasm32-unknown-unknown --profile bevy-web-dev --no-default-features --features dev
+                  locked=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
+                  test "$(wasm-bindgen --version)" = "wasm-bindgen $locked"
+                  rm -rf "$out"
+                  wasm-bindgen --target web --no-typescript --out-dir "$out" --out-name game target/wasm32-unknown-unknown/bevy-web-dev/game.wasm
+                  cp -R crate/game/web/. "$out/"
+                  cp -R crate/game/assets "$out/assets"
+                  cat > target/web-dev/game.toml <<EOF
+                  [general]
+                  host = "127.0.0.1"
+                  port = 4000
+                  root = "$PWD/$out"
+                  log-level = "info"
+                  compression = false
+                  cache-control-headers = false
+
+                  [[advanced.headers]]
+                  source = "**"
+                  headers = { Cache-Control = "no-cache" }
+                  EOF
+                  static-web-server --config-file target/web-dev/game.toml > web.log 2>&1 &
+                  for _ in $(seq 30); do
+                      if curl -sf -o /dev/null http://127.0.0.1:4000/; then break; fi
+                      sleep 1
+                  done
+                  curl -sf http://127.0.0.1:4000/ | grep -F './game.js'
+                  curl -sf -o /dev/null -D - http://127.0.0.1:4000/game_bg.wasm | grep -i '^content-type: application/wasm'
+                  curl -sf -o /dev/null http://127.0.0.1:4000/assets/image.png
+                  curl -sf -o /dev/null http://127.0.0.1:4000/assets/sound.ogg
+                  pkill -f 'static-web-server --config-file' || true
+                  cat web.log

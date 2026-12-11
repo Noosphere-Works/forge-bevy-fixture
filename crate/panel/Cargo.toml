@@ -1,0 +1,26 @@
+[package]
+name = 'panel'
+version = '0.1.0'
+edition.workspace = true
+license.workspace = true
+description = 'A minimal gpui desktop app, released beside the Bevy app'
+
+# A desktop app whose engine is gpui (no `engine` key), which forge's
+# `rust.desktop` builds and releases.
+[package.metadata.np.desktop]
+title = 'Fixture Panel'
+identifier = 'dev.noosphere.fixture-panel'
+
+[dependencies]
+# gpui from the `gpui-pre` snapshots, pinned exactly as gpui-kit pins them.
+# `runtime_shaders` (through gpui-kit's platform) means the build needs no
+# Xcode `metal` tool.
+gpui-kit = { version = '=0.12.0', default-features = false, features = [
+    'gpui-pre',
+    'component',
+    'assets',
+] }
+
+# gpui's X11 platform on Linux, where a release starts the app under Xvfb.
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui-kit = { version = '=0.12.0', default-features = false, features = ['x11'] }

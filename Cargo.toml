@@ -1,0 +1,43 @@
+[workspace]
+resolver = '3'
+members = ['crate/game', 'crate/panel', 'crate/tool']
+
+[workspace.package]
+edition = '2024'
+license = 'MIT'
+
+# The name crane gives the workspace's own derivations.
+[workspace.metadata.crane]
+name = 'forge-bevy-fixture'
+
+# The Bevy app's configurations. The window runs in `bevy-dev`, the browser
+# build in `bevy-web-dev`; a release builds the natives in `bevy-release` and
+# the web in `bevy-web-release`.
+[profile.bevy-dev]
+inherits = 'dev'
+opt-level = 1
+
+[profile.bevy-dev.package.'*']
+opt-level = 3
+
+[profile.bevy-web-dev]
+inherits = 'bevy-dev'
+debug = 'line-tables-only'
+
+[profile.bevy-web-dev.package.'*']
+opt-level = 3
+
+[profile.bevy-release]
+inherits = 'release'
+codegen-units = 1
+lto = 'thin'
+
+[profile.bevy-web-release]
+inherits = 'bevy-release'
+opt-level = 's'
+strip = 'debuginfo'
+
+# The drawing test renders within a frame budget that unoptimised
+# dependencies cannot meet.
+[profile.test.package.'*']
+opt-level = 3

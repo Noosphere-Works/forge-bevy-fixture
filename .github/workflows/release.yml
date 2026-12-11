@@ -31,7 +31,7 @@ jobs:
             linux_runner: ${{ vars.NP_LINUX_RUNNER }}
             macos_runner: ${{ vars.NP_MACOS_RUNNER }}
             windows_runner: ${{ vars.NP_WINDOWS_RUNNER }}
-            linux_desktop_runner: ${{ vars.NP_LINUX_DESKTOP_RUNNER }}
+            linux_desktop_runner: blacksmith-2vcpu-ubuntu-2404
             free_runner_disk: ${{ vars.NP_FREE_RUNNER_DISK }}
         permissions:
             contents: write

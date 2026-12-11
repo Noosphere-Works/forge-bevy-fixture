@@ -30,6 +30,7 @@ jobs:
             nix_cache_public_key: ${{ vars.NP_NIX_CACHE_PUBLIC_KEY }}
             linux_runner: ${{ vars.NP_LINUX_RUNNER }}
             macos_runner: ${{ vars.NP_MACOS_RUNNER }}
+            windows_runner: ${{ vars.NP_WINDOWS_RUNNER }}
             free_runner_disk: ${{ vars.NP_FREE_RUNNER_DISK }}
         permissions:
             contents: write

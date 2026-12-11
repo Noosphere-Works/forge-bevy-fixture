@@ -109,11 +109,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796992585,
-        "narHash": "sha256-+obyA8isk3I5vYeeNvmaiSzmAqunwqndc+QUT33Zbeg=",
+        "lastModified": 1796994908,
+        "narHash": "sha256-LsPwdROPscx4L3EAgS58xlVJJisQmbXrFuDnOXjvwC0=",
         "owner": "noosphere-works",
         "repo": "forge",
-        "rev": "8416076de652020292b59e717e06f4a3d0d88b0b",
+        "rev": "93d7996c4798f30c9963281d08b53ddc5be522b4",
         "type": "github"
       },
       "original": {

@@ -38,7 +38,7 @@ jobs:
               shell: bash
               run: |
                   sudo apt-get update
-                  sudo apt-get install -y --no-install-recommends xvfb xauth xdotool
+                  sudo apt-get install -y --no-install-recommends xvfb xdotool
 
             - name: Dev shell
               run: |
@@ -84,33 +84,66 @@ jobs:
                   cat server.log
                   jq -e '.result.methods | length > 0' <<< "$reply"
 
+            # Xvfb runs with the runner's own libraries, outside the dev shell;
+            # it stays up for the rest of the job on display :99.
+            - name: Xvfb on :99
+              shell: bash
+              run: |
+                  Xvfb :99 -screen 0 1280x720x24 -nolisten tcp > xvfb.log 2>&1 &
+                  pid=$!
+                  for _ in $(seq 10); do
+                      if [ -S /tmp/.X11-unix/X99 ] || ! kill -0 "$pid" 2> /dev/null; then break; fi
+                      sleep 1
+                  done
+                  if ! kill -0 "$pid" 2> /dev/null || [ ! -S /tmp/.X11-unix/X99 ]; then
+                      echo "Xvfb did not start on :99 within 10 s; its log:"
+                      cat xvfb.log
+                      exit 1
+                  fi
+                  echo "DISPLAY=:99" >> "$GITHUB_ENV"
+
             - name: Window opens under Xvfb
               run: |
                   trap 'echo "failed with exit $?: $BASH_COMMAND"' ERR
-                  eval "$(jq -r 'to_entries[] | "export \(.key)=\(.value | @sh)"' <<< "$NP_WINDOW_RUN_ENV")"
-                  xvfb-run -a -e /dev/stderr -s '-screen 0 1280x720x24' bash -euo pipefail -c '
-                      cargo run --package game --bin game --profile bevy-dev --features dynamic_linking > window.log 2>&1 &
-                      found=
-                      for second in $(seq 20); do
-                          if xdotool search --class "^game$" > /dev/null; then
-                              found=$second
-                              break
-                          fi
-                          sleep 1
+                  features=dynamic_linking
+                  cargo build --package game --bin game --profile bevy-dev --features "$features"
+                  # The window run environment (Mesa's lavapipe and the
+                  # libraries a window opens by name) applies to the game
+                  # alone; xdotool keeps the runner's libraries.
+                  (
+                      eval "$(jq -r 'to_entries[] | "export \(.key)=\(.value | @sh)"' <<< "$NP_WINDOW_RUN_ENV")"
+                      exec cargo run --package game --bin game --profile bevy-dev --features "$features"
+                  ) > window.log 2>&1 &
+                  found=
+                  for second in $(seq 30); do
+                      if xdotool search --class "^game$" > /dev/null; then
+                          found=$second
+                          break
+                      fi
+                      sleep 1
+                  done
+                  sleep 5
+                  alive=
+                  if pgrep -f target/bevy-dev/game > /dev/null; then alive=yes; fi
+                  pkill -f target/bevy-dev/game || true
+                  echo "--- window.log"
+                  cat window.log
+                  if [ -z "$found" ]; then
+                      echo "no window of class game within 30 s; the windows on :99:"
+                      for window in $(xdotool search --name '' 2> /dev/null); do
+                          echo "$window $(xdotool getwindowname "$window" 2> /dev/null)"
                       done
-                      sleep 5
-                      alive=
-                      if pgrep -f target/bevy-dev/game > /dev/null; then alive=yes; fi
-                      pkill -f target/bevy-dev/game || true
-                      cat window.log
-                      if [ -z "$found" ]; then echo "no window of class game within 20 s"; exit 1; fi
-                      echo "window of class game found after ${found} s"
-                      if [ -z "$alive" ]; then echo "the game had exited"; exit 1; fi
-                      if grep -F "panicked at" window.log; then exit 1; fi
-                  '
+                      echo "--- xvfb.log"
+                      cat xvfb.log
+                      exit 1
+                  fi
+                  echo "window of class game found after ${found} s"
+                  if [ -z "$alive" ]; then echo "the game had exited within 5 s of its window opening"; exit 1; fi
+                  if grep -F "panicked at" window.log; then echo "the game panicked"; exit 1; fi
 
             - name: Web build, bound and served
               run: |
+                  trap 'echo "failed with exit $?: $BASH_COMMAND"; cat web.log 2> /dev/null || true' ERR
                   out=target/web-dev/game
                   cargo build --package game --bin game --target wasm32-unknown-unknown --profile bevy-web-dev --no-default-features --features dev
                   locked=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')

@@ -24,6 +24,13 @@ jobs:
         with:
             target_sha: ${{ inputs.target_sha }}
             releases: ${{ inputs.releases }}
+            # Optional, from the repository's or organisation's Actions variables:
+            # a Nix binary cache and runner labels (forge's README, Caches and runners).
+            nix_cache: ${{ vars.NP_NIX_CACHE }}
+            nix_cache_public_key: ${{ vars.NP_NIX_CACHE_PUBLIC_KEY }}
+            linux_runner: ${{ vars.NP_LINUX_RUNNER }}
+            macos_runner: ${{ vars.NP_MACOS_RUNNER }}
+            free_runner_disk: ${{ vars.NP_FREE_RUNNER_DISK }}
         permissions:
             contents: write
         secrets: inherit

@@ -86,8 +86,9 @@ jobs:
 
             - name: Window opens under Xvfb
               run: |
+                  trap 'echo "failed with exit $?: $BASH_COMMAND"' ERR
                   eval "$(jq -r 'to_entries[] | "export \(.key)=\(.value | @sh)"' <<< "$NP_WINDOW_RUN_ENV")"
-                  xvfb-run -a -s '-screen 0 1280x720x24' bash -euo pipefail -c '
+                  xvfb-run -a -e /dev/stderr -s '-screen 0 1280x720x24' bash -euo pipefail -c '
                       cargo run --package game --bin game --profile bevy-dev --features dynamic_linking > window.log 2>&1 &
                       found=
                       for second in $(seq 20); do

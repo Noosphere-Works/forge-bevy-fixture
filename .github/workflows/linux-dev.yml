@@ -14,7 +14,7 @@ permissions:
 
 jobs:
     linux-dev:
-        runs-on: ${{ vars.NP_LINUX_RUNNER || 'ubuntu-latest' }}
+        runs-on: ${{ vars.NP_LINUX_RUNNER }}
         timeout-minutes: 120
         defaults:
             run:

@@ -96,11 +96,11 @@ jobs:
               with:
                   extra_nix_config: ${{ steps.nix.outputs.conf }}
 
-            - name: Xvfb and xdotool
+            - name: Xvfb, xdotool and xdpyinfo
               shell: bash
               run: |
                   sudo apt-get update
-                  sudo apt-get install -y --no-install-recommends xvfb xdotool
+                  sudo apt-get install -y --no-install-recommends xvfb xdotool x11-utils
 
             - name: Dev shell
               run: |
@@ -123,8 +123,9 @@ jobs:
 
             - name: Tests
               run: |
-                  # The window run environment: Mesa's lavapipe and the
-                  # libraries a window opens by name.
+                  # The window run environment: Mesa's lavapipe for the
+                  # drawing test. The libraries a window opens by name are in
+                  # the binaries' run path.
                   eval "$(jq -r 'to_entries[] | "export \(.key)=\(.value | @sh)"' <<< "$NP_WINDOW_RUN_ENV")"
                   cargo test --workspace --all-features --no-fail-fast
 
@@ -164,14 +165,60 @@ jobs:
                   fi
                   echo "DISPLAY=:99" >> "$GITHUB_ENV"
 
+            # The window's libraries reach the game, its dylib and its tests
+            # through their linked run path, never LD_LIBRARY_PATH, so a host
+            # program started under the window run environment, as a test or
+            # the window may start one, keeps the runner's libraries.
+            # xdpyinfo links libX11, one of those libraries.
+            - name: Host program under the window run environment
+              run: |
+                  trap 'echo "failed with exit $?: $BASH_COMMAND"' ERR
+                  # The run path the dev shell links in: the window libraries'
+                  # directories, what LD_LIBRARY_PATH held before.
+                  echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS-<unset>}"
+                  window_path=${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS-}
+                  window_path=${window_path##*-Wl,-rpath,}
+                  window_path=${window_path%% *}
+                  case "$window_path" in /nix/store/*vulkan-loader*) ;; *) echo "the dev shell links no window run path"; exit 1 ;; esac
+                  # Where cargo put them, as cargo reports it; all are fresh,
+                  # so nothing is rebuilt.
+                  game=$(cargo build --package game --bin game --profile bevy-dev --features dynamic_linking --message-format=json \
+                      | jq -r 'select(.reason == "compiler-artifact" and .target.name == "game") | .executable // empty')
+                  dylib=$(cargo build --package game --bin game --profile bevy-dev --features dynamic_linking --message-format=json \
+                      | jq -r 'select(.reason == "compiler-artifact" and .target.name == "bevy_dylib") | .filenames[] | select(endswith(".so"))')
+                  test_binary=$(cargo test --workspace --all-features --no-run --message-format=json \
+                      | jq -r 'select(.reason == "compiler-artifact" and .target.name == "draw") | .executable // empty')
+                  for binary in "$game" "$dylib" "$test_binary"; do
+                      if [ ! -f "$binary" ]; then echo "a binary to inspect is missing: game '$game', dylib '$dylib', drawing test '$test_binary'"; exit 1; fi
+                      echo "--- $binary"
+                      readelf -d "$binary" | grep -E 'RPATH|RUNPATH|NEEDED'
+                      readelf -d "$binary" | grep 'Library runpath:' | grep -qF "$window_path"
+                  done
+                  (
+                      eval "$(jq -r 'to_entries[] | "export \(.key)=\(.value | @sh)"' <<< "$NP_WINDOW_RUN_ENV")"
+                      echo "LD_LIBRARY_PATH=${LD_LIBRARY_PATH-<unset>}"
+                      case "${LD_LIBRARY_PATH-}" in */nix/store/*) echo "the window run environment puts the store on LD_LIBRARY_PATH"; exit 1 ;; esac
+                      /usr/bin/xdpyinfo -display :99 > xdpyinfo.log 2>&1 || { cat xdpyinfo.log; exit 1; }
+                      head -n 5 xdpyinfo.log
+                      echo "xdpyinfo ran under the window run environment"
+                      # Must fire: with the window libraries on LD_LIBRARY_PATH,
+                      # as before, xdpyinfo loads the store's libX11 and fails
+                      # on the runner's glibc.
+                      if LD_LIBRARY_PATH="$window_path" /usr/bin/xdpyinfo -display :99 > xdpyinfo-store.log 2>&1; then
+                          echo "xdpyinfo ran with the store's libraries on LD_LIBRARY_PATH; this check would not catch them"
+                          exit 1
+                      fi
+                      grep -F GLIBC xdpyinfo-store.log
+                      echo "as expected, xdpyinfo fails with the store's libraries on LD_LIBRARY_PATH"
+                  )
+
             - name: Window opens under Xvfb
               run: |
                   trap 'echo "failed with exit $?: $BASH_COMMAND"' ERR
                   features=dynamic_linking
                   cargo build --package game --bin game --profile bevy-dev --features "$features"
-                  # The window run environment (Mesa's lavapipe and the
-                  # libraries a window opens by name) applies to the game
-                  # alone; xdotool keeps the runner's libraries.
+                  # The window run environment (Mesa's lavapipe) applies to
+                  # the game alone; xdotool keeps the runner's Vulkan drivers.
                   (
                       eval "$(jq -r 'to_entries[] | "export \(.key)=\(.value | @sh)"' <<< "$NP_WINDOW_RUN_ENV")"
                       exec cargo run --package game --bin game --profile bevy-dev --features "$features"

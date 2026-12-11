@@ -3970,7 +3970,7 @@ dependencies = [
 
 [[package]]
 name = "game"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bevy",
  "getrandom 0.3.4",
@@ -7533,7 +7533,7 @@ dependencies = [
 
 [[package]]
 name = "panel"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "gpui-kit",
 ]
@@ -9859,7 +9859,7 @@ checksum = "06bdbd8cfc056b8d2e2e85f29b56a3bdbecb527cef81eb39e3e7b98af4652770"
 
 [[package]]
 name = "tool"
-version = "0.1.1"
+version = "0.1.2"
 
 [[package]]
 name = "tower"

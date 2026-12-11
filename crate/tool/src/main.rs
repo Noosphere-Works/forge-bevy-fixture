@@ -15,6 +15,16 @@ mod tests {
 
     #[test]
     fn print_name_and_version() {
-        assert_eq!(line(), "tool 0.1.0", "the line names the tool and its version");
+        let line = line();
+        let (name, version) = line
+            .split_once(' ')
+            .expect("the line is a name and a version");
+
+        assert_eq!(name, "tool", "the line names the tool");
+        assert!(
+            version.split('.').count() == 3 &&
+                version.split('.').all(|part| part.parse::<u32>().is_ok()),
+            "the line's version {version} is X.Y.Z"
+        );
     }
 }

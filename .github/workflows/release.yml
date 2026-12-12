@@ -20,7 +20,7 @@ run-name: release ${{ inputs.title }}
 
 jobs:
     release:
-        uses: noosphere-works/forge/.github/workflows/release.yml@main
+        uses: noosphere-works/forge/.github/workflows/release.yml@job-names
         with:
             target_sha: ${{ inputs.target_sha }}
             releases: ${{ inputs.releases }}

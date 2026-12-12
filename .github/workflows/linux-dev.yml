@@ -96,11 +96,13 @@ jobs:
               with:
                   extra_nix_config: ${{ steps.nix.outputs.conf }}
 
-            - name: Xvfb, xdotool and xdpyinfo
+            # vulkan-tools and mesa-vulkan-drivers: the runner's own Vulkan
+            # program, loader and lavapipe, for the host Vulkan step.
+            - name: Xvfb, xdotool, xdpyinfo and vulkaninfo
               shell: bash
               run: |
                   sudo apt-get update
-                  sudo apt-get install -y --no-install-recommends xvfb xdotool x11-utils
+                  sudo apt-get install -y --no-install-recommends xvfb xdotool x11-utils vulkan-tools mesa-vulkan-drivers
 
             - name: Dev shell
               run: |
@@ -124,10 +126,16 @@ jobs:
             - name: Tests
               run: |
                   # The window run environment: Mesa's lavapipe for the
-                  # drawing test. The libraries a window opens by name are in
-                  # the binaries' run path.
+                  # drawing test, and no other driver. The libraries a window
+                  # opens by name are in the binaries' run path.
                   eval "$(jq -r 'to_entries[] | "export \(.key)=\(.value | @sh)"' <<< "$NP_WINDOW_RUN_ENV")"
-                  cargo test --workspace --all-features --no-fail-fast
+                  echo "VK_DRIVER_FILES=$VK_DRIVER_FILES"
+                  case "$VK_DRIVER_FILES" in /nix/store/*-mesa-*/share/vulkan/icd.d/lvp_icd.x86_64.json) ;; *) echo "VK_DRIVER_FILES names more than Mesa's lavapipe"; exit 1 ;; esac
+                  cargo test --workspace --all-features --no-fail-fast 2>&1 | tee tests.log
+                  # The drawing test ran on lavapipe, and the Vulkan loader
+                  # logged no error on the way (another Mesa driver it tried).
+                  grep -F 'driver: "llvmpipe"' tests.log
+                  if grep -F ERROR tests.log; then echo "the tests logged an ERROR line"; exit 1; fi
 
             - name: Server answers rpc.discover
               run: |
@@ -146,6 +154,30 @@ jobs:
                   pkill -f target/bevy-dev/game_server || true
                   cat server.log
                   jq -e '.result.methods | length > 0' <<< "$reply"
+
+            # The window run environment's VK_DRIVER_FILES is an environment
+            # variable, so it also reaches the programs a test or the window
+            # starts. The runner's vulkaninfo in the runner's own environment
+            # must run on its loader and lavapipe. Recorded, not judged: the
+            # same in the dev shell (whose XDG_DATA_DIRS names only the store),
+            # then under the window run environment.
+            - name: Host Vulkan program under the window run environment
+              run: |
+                  env -i HOME="$HOME" PATH=/usr/bin:/bin /usr/bin/vulkaninfo --summary > vulkaninfo-host.log 2>&1 || { cat vulkaninfo-host.log; echo "the runner's vulkaninfo failed in the runner's own environment"; exit 1; }
+                  grep -E 'deviceName|driverName' vulkaninfo-host.log
+                  echo "the runner's vulkaninfo ran on the runner's loader and drivers"
+                  echo "XDG_DATA_DIRS=${XDG_DATA_DIRS-<unset>}"
+                  status=0
+                  /usr/bin/vulkaninfo --summary > vulkaninfo-shell.log 2>&1 || status=$?
+                  echo "--- in the dev shell: exit $status"
+                  cat vulkaninfo-shell.log
+                  (
+                      eval "$(jq -r 'to_entries[] | "export \(.key)=\(.value | @sh)"' <<< "$NP_WINDOW_RUN_ENV")"
+                      status=0
+                      /usr/bin/vulkaninfo --summary > vulkaninfo-window.log 2>&1 || status=$?
+                      echo "--- under the window run environment (VK_DRIVER_FILES=$VK_DRIVER_FILES): exit $status"
+                      cat vulkaninfo-window.log
+                  )
 
             # Xvfb runs with the runner's own libraries, outside the dev shell;
             # it stays up for the rest of the job on display :99.
@@ -249,6 +281,8 @@ jobs:
                   echo "window of class game found after ${found} s"
                   if [ -z "$alive" ]; then echo "the game had exited within 5 s of its window opening"; exit 1; fi
                   if grep -F "panicked at" window.log; then echo "the game panicked"; exit 1; fi
+                  grep -F 'driver: "llvmpipe"' window.log
+                  if grep -F ERROR window.log; then echo "the game logged an ERROR line"; exit 1; fi
 
             - name: Web build, bound and served
               run: |

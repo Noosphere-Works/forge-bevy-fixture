@@ -1,6 +1,6 @@
 [package]
 name = 'tool'
-version = '0.1.5'
+version = '0.1.6'
 edition.workspace = true
 license.workspace = true
 description = 'A small command-line tool, released beside the Bevy app'

@@ -1,6 +1,6 @@
 [package]
 name = 'panel'
-version = '0.1.6'
+version = '0.1.7'
 edition.workspace = true
 license.workspace = true
 description = 'A minimal gpui desktop app, released beside the Bevy app'

@@ -1,8 +1,11 @@
 # The Bevy app's development path on Linux, in the flake's dev shell: the
 # window builds against the shell's libraries; the web and release
-# configurations pass clippy; the tests pass, the drawing test on Mesa's
-# lavapipe; the headless server answers the Bevy Remote Protocol; the window
-# opens under Xvfb; and the web build is bound and served. Each step's time
+# configurations pass clippy; the tests pass under the window test
+# environment, the drawing test on Mesa's lavapipe alone; the headless server
+# answers the Bevy Remote Protocol; the window opens under Xvfb under the
+# window run environment, which offers the host's GPU drivers and Mesa's
+# (the runner has no GPU, so it falls back to lavapipe); and the web build is
+# bound and served. Each step's time
 # is the run's record of how long that part takes.
 name: Linux dev
 
@@ -110,6 +113,13 @@ jobs:
                   wasm-bindgen --version
                   static-web-server --version
                   echo "NP_WINDOW_RUN_ENV=$NP_WINDOW_RUN_ENV"
+                  echo "NP_WINDOW_TEST_ENV=$NP_WINDOW_TEST_ENV"
+                  # The run value's Mesa drivers: every manifest but PowerVR's.
+                  run_drivers=$(jq -r .VK_DRIVER_FILES <<< "$NP_WINDOW_RUN_ENV")
+                  mesa_drivers=${run_drivers%%:*}
+                  ls -l "$mesa_drivers"
+                  test -e "$mesa_drivers/lvp_icd.x86_64.json"
+                  if ls "$mesa_drivers" | grep -F powervr; then echo "the run value offers PowerVR's driver"; exit 1; fi
 
             - name: Window build
               run: cargo build --package game --bin game --profile bevy-dev --features dynamic_linking
@@ -125,12 +135,13 @@ jobs:
 
             - name: Tests
               run: |
-                  # The window run environment: Mesa's lavapipe for the
-                  # drawing test, and no other driver. The libraries a window
-                  # opens by name are in the binaries' run path.
-                  eval "$(jq -r 'to_entries[] | "export \(.key)=\(.value | @sh)"' <<< "$NP_WINDOW_RUN_ENV")"
+                  # The window test environment, as np check's test step
+                  # expands it: Mesa's lavapipe for the drawing test, and no
+                  # other driver. The libraries a window opens by name are in
+                  # the binaries' run path.
+                  eval "$(jq -r 'to_entries[] | "export \(.key)=\(.value | @sh)"' <<< "$NP_WINDOW_TEST_ENV")"
                   echo "VK_DRIVER_FILES=$VK_DRIVER_FILES"
-                  case "$VK_DRIVER_FILES" in /nix/store/*-mesa-*/share/vulkan/icd.d/lvp_icd.x86_64.json) ;; *) echo "VK_DRIVER_FILES names more than Mesa's lavapipe"; exit 1 ;; esac
+                  case "$VK_DRIVER_FILES" in /nix/store/*-mesa-*/share/vulkan/icd.d/lvp_icd.x86_64.json) ;; *) echo "the test value's VK_DRIVER_FILES names more than Mesa's lavapipe"; exit 1 ;; esac
                   cargo test --workspace --all-features --no-fail-fast 2>&1 | tee tests.log
                   # The drawing test ran on lavapipe, and the Vulkan loader
                   # logged no error on the way (another Mesa driver it tried).
@@ -171,6 +182,13 @@ jobs:
                   /usr/bin/vulkaninfo --summary > vulkaninfo-shell.log 2>&1 || status=$?
                   echo "--- in the dev shell: exit $status"
                   cat vulkaninfo-shell.log
+                  (
+                      eval "$(jq -r 'to_entries[] | "export \(.key)=\(.value | @sh)"' <<< "$NP_WINDOW_TEST_ENV")"
+                      status=0
+                      /usr/bin/vulkaninfo --summary > vulkaninfo-test.log 2>&1 || status=$?
+                      echo "--- under the window test environment (VK_DRIVER_FILES=$VK_DRIVER_FILES): exit $status"
+                      cat vulkaninfo-test.log
+                  )
                   (
                       eval "$(jq -r 'to_entries[] | "export \(.key)=\(.value | @sh)"' <<< "$NP_WINDOW_RUN_ENV")"
                       status=0
@@ -249,10 +267,14 @@ jobs:
                   trap 'echo "failed with exit $?: $BASH_COMMAND"' ERR
                   features=dynamic_linking
                   cargo build --package game --bin game --profile bevy-dev --features "$features"
-                  # The window run environment (Mesa's lavapipe) applies to
-                  # the game alone; xdotool keeps the runner's Vulkan drivers.
+                  # The window run environment (Mesa's drivers but PowerVR's,
+                  # then the host's) applies to the game alone, as np up gives
+                  # it; xdotool keeps the runner's Vulkan drivers. The runner
+                  # has no GPU, so the game falls back to lavapipe.
                   (
                       eval "$(jq -r 'to_entries[] | "export \(.key)=\(.value | @sh)"' <<< "$NP_WINDOW_RUN_ENV")"
+                      echo "VK_DRIVER_FILES=$VK_DRIVER_FILES"
+                      case "$VK_DRIVER_FILES" in /nix/store/*-mesa-vulkan-drivers:/run/opengl-driver/share/vulkan/icd.d) ;; *) echo "the run value's VK_DRIVER_FILES is not Mesa's drivers then the host's"; exit 1 ;; esac
                       exec cargo run --package game --bin game --profile bevy-dev --features "$features"
                   ) > window.log 2>&1 &
                   found=
@@ -282,6 +304,8 @@ jobs:
                   if [ -z "$alive" ]; then echo "the game had exited within 5 s of its window opening"; exit 1; fi
                   if grep -F "panicked at" window.log; then echo "the game panicked"; exit 1; fi
                   grep -F 'driver: "llvmpipe"' window.log
+                  # A loader error from a Mesa driver the run value offers
+                  # whose device is absent, as PowerVR's logged.
                   if grep -F ERROR window.log; then echo "the game logged an ERROR line"; exit 1; fi
 
             - name: Web build, bound and served

@@ -60,10 +60,12 @@
           };
 
           devShells.default = pkgs.mkShell {
-            # The windows' libraries, by engine, and what a window process
-            # needs to start (empty on macOS).
+            # The windows' libraries, by engine; what a window process people
+            # run needs to start, and what tests that draw need (both empty
+            # on macOS).
             inputsFrom = [ workspace.window.devInputs ];
             NP_WINDOW_RUN_ENV = builtins.toJSON workspace.window.runEnvironment;
+            NP_WINDOW_TEST_ENV = builtins.toJSON workspace.window.testEnvironment;
 
             packages = [
               workspace.toolchain
